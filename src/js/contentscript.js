@@ -1054,7 +1054,9 @@ vAPI.DOMFilterer = class {
             }
             if ( performance.now() >= deadline ) { break; }
         }
-        scannedCount += scanned;
+        if ( pollTimer === undefined ) {
+            scannedCount += scanned;
+        }
         if ( scannedCount >= maxSurveyNodes ) {
             stop();
         }
@@ -1109,7 +1111,71 @@ vAPI.DOMFilterer = class {
         });
     };
 
+    const churnThreshold = 1000;
+    const churnWindow = 1000;
+    const pollInterval = 500;
+    const pollDuration = 10000;
+    let churnScore = 0;
+    let churnStart = 0;
+    let churnLimit;
+    let pollTimer;
+    let pollUntil = 0;
+
+    const observe = ( ) => {
+        domObserver = new MutationObserver(onDomChanged);
+        domObserver.observe(document, {
+            attributeFilter: [ 'class', 'id' ],
+            attributes: true,
+            childList: true,
+            subtree: true
+        });
+    };
+
+    const poll = ( ) => {
+        domChanged = true;
+        pendingLists.length = 0;
+        addPendingList(qsa(document, '[id],[class]'));
+        if ( Date.now() >= pollUntil ) {
+            clearInterval(pollTimer);
+            pollTimer = undefined;
+            churnScore = 0;
+            observe();
+        }
+        if ( hasPendingNodes() ) {
+            surveyTimer.start();
+        }
+    };
+
+    const startPolling = ( ) => {
+        domObserver.disconnect();
+        domObserver = undefined;
+        pollUntil = Date.now() + pollDuration;
+        pollTimer = setInterval(poll, pollInterval);
+    };
+
+    const isChurning = mutations => {
+        if ( document.readyState !== 'complete' ) { return false; }
+        const now = Date.now();
+        if ( now - churnStart > churnWindow ) {
+            churnStart = now;
+            churnScore = 0;
+            churnLimit = undefined;
+        }
+        for ( const mutation of mutations ) {
+            churnScore += mutation.type === 'childList'
+                ? mutation.addedNodes.length
+                : 1;
+        }
+        if ( churnScore <= churnThreshold ) { return false; }
+        churnLimit ??= Math.max(
+            churnThreshold,
+            document.getElementsByTagName('*').length
+        );
+        return churnScore > churnLimit;
+    };
+
     const onDomChanged = mutations => {
+        if ( isChurning(mutations) ) { return startPolling(); }
         domChanged = true;
         for ( const mutation of mutations ) {
             if ( mutation.type === 'childList' ) {
@@ -1156,19 +1222,17 @@ vAPI.DOMFilterer = class {
         if ( hasPendingNodes() ) {
             surveyTimer.start();
         }
-        domObserver = new MutationObserver(onDomChanged);
-        domObserver.observe(document, {
-            attributeFilter: [ 'class', 'id' ],
-            attributes: true,
-            childList: true,
-            subtree: true
-        });
+        observe();
     };
 
     const stop = ( ) => {
         stopped = true;
         pendingLists.length = 0;
         surveyTimer.clear();
+        if ( pollTimer !== undefined ) {
+            clearInterval(pollTimer);
+            pollTimer = undefined;
+        }
         if ( domObserver ) {
             domObserver.disconnect();
             domObserver = undefined;
