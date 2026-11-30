@@ -312,19 +312,27 @@ vAPI.SafeAnimationFrame = class {
 // vAPI.domWatcher
 
 {
-    vAPI.domMutationTime = Date.now();
-
     const addedNodeLists = [];
     const removedNodeLists = [];
     const addedNodes = [];
     const ignoreTags = new Set([ 'br', 'head', 'link', 'meta', 'script', 'style' ]);
     const listeners = [];
 
+    let domCreated = false;
     let domLayoutObserver;
+    let domMutationTime = Date.now();
     let listenerIterator = [];
     let listenerIteratorDirty = false;
     let removedNodes = false;
     let safeObserverHandlerTimer;
+
+    Object.defineProperty(vAPI, 'domMutationTime', {
+        get: ( ) => domLayoutObserver !== undefined ? domMutationTime : Date.now(),
+        configurable: true,
+    });
+
+    const wantsDOMChanges = listener =>
+        typeof listener.onDOMChanged === 'function';
 
     const safeObserverHandler = function() {
         let i = addedNodeLists.length;
@@ -353,12 +361,13 @@ vAPI.SafeAnimationFrame = class {
         removedNodeLists.length = 0;
         if ( addedNodes.length === 0 && removedNodes === false ) { return; }
         for ( const listener of getListenerIterator() ) {
+            if ( wantsDOMChanges(listener) === false ) { continue; }
             try { listener.onDOMChanged(addedNodes, removedNodes); }
             catch { }
         }
         addedNodes.length = 0;
         removedNodes = false;
-        vAPI.domMutationTime = Date.now();
+        domMutationTime = Date.now();
     };
 
     // https://github.com/chrisaljoudi/uBlock/issues/205
@@ -410,10 +419,12 @@ vAPI.SafeAnimationFrame = class {
         if ( listeners.indexOf(listener) !== -1 ) { return; }
         listeners.push(listener);
         listenerIteratorDirty = true;
-        if ( domLayoutObserver === undefined ) { return; }
+        if ( domCreated === false ) { return; }
         try { listener.onDOMCreated(); }
         catch { }
-        startMutationObserver();
+        if ( wantsDOMChanges(listener) ) {
+            startMutationObserver();
+        }
     };
 
     const removeListener = function(listener) {
@@ -421,7 +432,7 @@ vAPI.SafeAnimationFrame = class {
         if ( pos === -1 ) { return; }
         listeners.splice(pos, 1);
         listenerIteratorDirty = true;
-        if ( listeners.length === 0 ) {
+        if ( listeners.some(wantsDOMChanges) === false ) {
             stopMutationObserver();
         }
     };
@@ -438,11 +449,14 @@ vAPI.SafeAnimationFrame = class {
     };
 
     const start = function() {
+        domCreated = true;
         for ( const listener of getListenerIterator() ) {
             try { listener.onDOMCreated(); }
             catch { }
         }
-        startMutationObserver();
+        if ( listeners.some(wantsDOMChanges) ) {
+            startMutationObserver();
+        }
     };
 
     vAPI.domWatcher = { start, addListener, removeListener };
@@ -804,24 +818,7 @@ vAPI.DOMFilterer = class {
         }
     };
 
-    const iframeSourceModified = function(mutations) {
-        for ( const mutation of mutations ) {
-            addIFrame(mutation.target, true);
-        }
-        process();
-    };
-    const iframeSourceObserver = new MutationObserver(iframeSourceModified);
-    const iframeSourceObserverOptions = {
-        attributes: true,
-        attributeFilter: [ 'src' ]
-    };
-
-    // https://github.com/gorhill/uBlock/issues/162
-    //   Be prepared to deal with possible change of src attribute.
-    const addIFrame = function(iframe, dontObserve) {
-        if ( dontObserve !== true ) {
-            iframeSourceObserver.observe(iframe, iframeSourceObserverOptions);
-        }
+    const addIFrame = function(iframe) {
         const src = iframe.src;
         if ( typeof src !== 'string' || src === '' ) { return; }
         if ( src.startsWith('http') === false ) { return; }
@@ -842,8 +839,17 @@ vAPI.DOMFilterer = class {
         }
     };
 
+    // https://github.com/gorhill/uBlock/issues/162
+    //   Frames fire load when added, on src changes and when blocked.
+    const onFrameLoaded = function(ev) {
+        if ( ev.target.localName !== 'iframe' ) { return; }
+        addIFrame(ev.target);
+        process();
+    };
+
     const stop = function() {
         document.removeEventListener('error', onResourceFailed, true);
+        document.removeEventListener('load', onFrameLoaded, true);
         if ( processTimer !== undefined ) {
             clearTimeout(processTimer);
         }
@@ -889,23 +895,10 @@ vAPI.DOMFilterer = class {
             process(0);
 
             document.addEventListener('error', onResourceFailed, true);
+            document.addEventListener('load', onFrameLoaded, true);
 
             vAPI.shutdown.add(stop);
         },
-        onDOMChanged: function(addedNodes) {
-            if ( addedNodes.length === 0 ) { return; }
-            for ( const node of addedNodes ) {
-                if ( node.localName === 'iframe' ) {
-                    addIFrame(node);
-                }
-                if ( node.firstElementChild === null ) { continue; }
-                const iframes = node.getElementsByTagName('iframe');
-                if ( iframes.length !== 0 ) {
-                    addIFrames(iframes);
-                }
-            }
-            process();
-        }
     };
 
     vAPI.domCollapser = { start };
