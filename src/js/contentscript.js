@@ -1066,6 +1066,32 @@ vAPI.DOMFilterer = class {
 
     const surveyTimer = new vAPI.SafeAnimationFrame(doSurvey);
 
+    const heliumTokens = typeof self.heliumObserveSelectorTokens === 'function'
+        ? self.heliumObserveSelectorTokens
+        : undefined;
+
+    const queryHash = hash => {
+        if ( queriedHashes.has(hash) ) { return; }
+        queriedHashes.add(hash);
+        newHashes.add(hash);
+    };
+
+    const onHeliumTokens = (classes, ids) => {
+        if ( stopped ) { return; }
+        for ( const name of classes ) {
+            queryHash(hashFromStr(0x2E /* '.' */, name));
+        }
+        for ( const raw of ids ) {
+            const id = raw.trim();
+            if ( id !== '' ) {
+                queryHash(hashFromStr(0x23 /* '#' */, id));
+            }
+        }
+        if ( newHashes.size !== 0 ) {
+            getSurveyResults();
+        }
+    };
+
     // This is to shutdown the surveyor if result of surveying keeps being
     // fruitless. This is useful on long-lived web page. I arbitrarily
     // picked 5 minutes before the surveyor is allowed to shutdown. I also
@@ -1218,6 +1244,10 @@ vAPI.DOMFilterer = class {
         if ( newHashes.size !== 0 ) {
             getSurveyResults(true);
         }
+        if ( heliumTokens ) {
+            heliumTokens(onHeliumTokens);
+            return;
+        }
         addPendingList(qsa(document, '[id],[class]'));
         if ( hasPendingNodes() ) {
             surveyTimer.start();
@@ -1227,6 +1257,7 @@ vAPI.DOMFilterer = class {
 
     const stop = ( ) => {
         stopped = true;
+        heliumTokens?.(null);
         pendingLists.length = 0;
         surveyTimer.clear();
         if ( pollTimer !== undefined ) {
