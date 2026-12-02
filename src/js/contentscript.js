@@ -1054,8 +1054,10 @@ vAPI.DOMFilterer = class {
             }
             if ( performance.now() >= deadline ) { break; }
         }
-        if ( pollTimer === undefined ) {
+        if ( pollScan === false ) {
             scannedCount += scanned;
+        } else if ( pollTimer === undefined && pendingLists.length === 0 ) {
+            pollScan = false;
         }
         if ( scannedCount >= maxSurveyNodes ) {
             stop();
@@ -1146,6 +1148,7 @@ vAPI.DOMFilterer = class {
     let churnLimit;
     let pollTimer;
     let pollUntil = 0;
+    let pollScan = false;
 
     const observe = ( ) => {
         domObserver = new MutationObserver(onDomChanged);
@@ -1159,6 +1162,7 @@ vAPI.DOMFilterer = class {
 
     const poll = ( ) => {
         domChanged = true;
+        pollScan = true;
         pendingLists.length = 0;
         addPendingList(qsa(document, '[id],[class]'));
         if ( Date.now() >= pollUntil ) {
