@@ -312,19 +312,27 @@ vAPI.SafeAnimationFrame = class {
 // vAPI.domWatcher
 
 {
-    vAPI.domMutationTime = Date.now();
-
     const addedNodeLists = [];
     const removedNodeLists = [];
     const addedNodes = [];
     const ignoreTags = new Set([ 'br', 'head', 'link', 'meta', 'script', 'style' ]);
     const listeners = [];
 
+    let domCreated = false;
     let domLayoutObserver;
+    let domMutationTime = Date.now();
     let listenerIterator = [];
     let listenerIteratorDirty = false;
     let removedNodes = false;
     let safeObserverHandlerTimer;
+
+    Object.defineProperty(vAPI, 'domMutationTime', {
+        get: ( ) => domLayoutObserver !== undefined ? domMutationTime : Date.now(),
+        configurable: true,
+    });
+
+    const wantsDOMChanges = listener =>
+        typeof listener.onDOMChanged === 'function';
 
     const safeObserverHandler = function() {
         let i = addedNodeLists.length;
@@ -353,12 +361,13 @@ vAPI.SafeAnimationFrame = class {
         removedNodeLists.length = 0;
         if ( addedNodes.length === 0 && removedNodes === false ) { return; }
         for ( const listener of getListenerIterator() ) {
+            if ( wantsDOMChanges(listener) === false ) { continue; }
             try { listener.onDOMChanged(addedNodes, removedNodes); }
             catch { }
         }
         addedNodes.length = 0;
         removedNodes = false;
-        vAPI.domMutationTime = Date.now();
+        domMutationTime = Date.now();
     };
 
     // https://github.com/chrisaljoudi/uBlock/issues/205
@@ -410,10 +419,12 @@ vAPI.SafeAnimationFrame = class {
         if ( listeners.indexOf(listener) !== -1 ) { return; }
         listeners.push(listener);
         listenerIteratorDirty = true;
-        if ( domLayoutObserver === undefined ) { return; }
+        if ( domCreated === false ) { return; }
         try { listener.onDOMCreated(); }
         catch { }
-        startMutationObserver();
+        if ( wantsDOMChanges(listener) ) {
+            startMutationObserver();
+        }
     };
 
     const removeListener = function(listener) {
@@ -421,7 +432,7 @@ vAPI.SafeAnimationFrame = class {
         if ( pos === -1 ) { return; }
         listeners.splice(pos, 1);
         listenerIteratorDirty = true;
-        if ( listeners.length === 0 ) {
+        if ( listeners.some(wantsDOMChanges) === false ) {
             stopMutationObserver();
         }
     };
@@ -438,11 +449,14 @@ vAPI.SafeAnimationFrame = class {
     };
 
     const start = function() {
+        domCreated = true;
         for ( const listener of getListenerIterator() ) {
             try { listener.onDOMCreated(); }
             catch { }
         }
-        startMutationObserver();
+        if ( listeners.some(wantsDOMChanges) ) {
+            startMutationObserver();
+        }
     };
 
     vAPI.domWatcher = { start, addListener, removeListener };
@@ -804,24 +818,7 @@ vAPI.DOMFilterer = class {
         }
     };
 
-    const iframeSourceModified = function(mutations) {
-        for ( const mutation of mutations ) {
-            addIFrame(mutation.target, true);
-        }
-        process();
-    };
-    const iframeSourceObserver = new MutationObserver(iframeSourceModified);
-    const iframeSourceObserverOptions = {
-        attributes: true,
-        attributeFilter: [ 'src' ]
-    };
-
-    // https://github.com/gorhill/uBlock/issues/162
-    //   Be prepared to deal with possible change of src attribute.
-    const addIFrame = function(iframe, dontObserve) {
-        if ( dontObserve !== true ) {
-            iframeSourceObserver.observe(iframe, iframeSourceObserverOptions);
-        }
+    const addIFrame = function(iframe) {
         const src = iframe.src;
         if ( typeof src !== 'string' || src === '' ) { return; }
         if ( src.startsWith('http') === false ) { return; }
@@ -842,8 +839,17 @@ vAPI.DOMFilterer = class {
         }
     };
 
+    // https://github.com/gorhill/uBlock/issues/162
+    //   Frames fire load when added, on src changes and when blocked.
+    const onFrameLoaded = function(ev) {
+        if ( ev.target.localName !== 'iframe' ) { return; }
+        addIFrame(ev.target);
+        process();
+    };
+
     const stop = function() {
         document.removeEventListener('error', onResourceFailed, true);
+        document.removeEventListener('load', onFrameLoaded, true);
         if ( processTimer !== undefined ) {
             clearTimeout(processTimer);
         }
@@ -889,23 +895,10 @@ vAPI.DOMFilterer = class {
             process(0);
 
             document.addEventListener('error', onResourceFailed, true);
+            document.addEventListener('load', onFrameLoaded, true);
 
             vAPI.shutdown.add(stop);
         },
-        onDOMChanged: function(addedNodes) {
-            if ( addedNodes.length === 0 ) { return; }
-            for ( const node of addedNodes ) {
-                if ( node.localName === 'iframe' ) {
-                    addIFrame(node);
-                }
-                if ( node.firstElementChild === null ) { continue; }
-                const iframes = node.getElementsByTagName('iframe');
-                if ( iframes.length !== 0 ) {
-                    addIFrames(iframes);
-                }
-            }
-            process();
-        }
     };
 
     vAPI.domCollapser = { start };
@@ -1061,7 +1054,9 @@ vAPI.DOMFilterer = class {
             }
             if ( performance.now() >= deadline ) { break; }
         }
-        scannedCount += scanned;
+        if ( pollTimer === undefined ) {
+            scannedCount += scanned;
+        }
         if ( scannedCount >= maxSurveyNodes ) {
             stop();
         }
@@ -1070,6 +1065,32 @@ vAPI.DOMFilterer = class {
     };
 
     const surveyTimer = new vAPI.SafeAnimationFrame(doSurvey);
+
+    const heliumTokens = typeof self.heliumObserveSelectorTokens === 'function'
+        ? self.heliumObserveSelectorTokens
+        : undefined;
+
+    const queryHash = hash => {
+        if ( queriedHashes.has(hash) ) { return; }
+        queriedHashes.add(hash);
+        newHashes.add(hash);
+    };
+
+    const onHeliumTokens = (classes, ids) => {
+        if ( stopped ) { return; }
+        for ( const name of classes ) {
+            queryHash(hashFromStr(0x2E /* '.' */, name));
+        }
+        for ( const raw of ids ) {
+            const id = raw.trim();
+            if ( id !== '' ) {
+                queryHash(hashFromStr(0x23 /* '#' */, id));
+            }
+        }
+        if ( newHashes.size !== 0 ) {
+            getSurveyResults();
+        }
+    };
 
     // This is to shutdown the surveyor if result of surveying keeps being
     // fruitless. This is useful on long-lived web page. I arbitrarily
@@ -1116,7 +1137,71 @@ vAPI.DOMFilterer = class {
         });
     };
 
+    const churnThreshold = 1000;
+    const churnWindow = 1000;
+    const pollInterval = 500;
+    const pollDuration = 10000;
+    let churnScore = 0;
+    let churnStart = 0;
+    let churnLimit;
+    let pollTimer;
+    let pollUntil = 0;
+
+    const observe = ( ) => {
+        domObserver = new MutationObserver(onDomChanged);
+        domObserver.observe(document, {
+            attributeFilter: [ 'class', 'id' ],
+            attributes: true,
+            childList: true,
+            subtree: true
+        });
+    };
+
+    const poll = ( ) => {
+        domChanged = true;
+        pendingLists.length = 0;
+        addPendingList(qsa(document, '[id],[class]'));
+        if ( Date.now() >= pollUntil ) {
+            clearInterval(pollTimer);
+            pollTimer = undefined;
+            churnScore = 0;
+            observe();
+        }
+        if ( hasPendingNodes() ) {
+            surveyTimer.start();
+        }
+    };
+
+    const startPolling = ( ) => {
+        domObserver.disconnect();
+        domObserver = undefined;
+        pollUntil = Date.now() + pollDuration;
+        pollTimer = setInterval(poll, pollInterval);
+    };
+
+    const isChurning = mutations => {
+        if ( document.readyState !== 'complete' ) { return false; }
+        const now = Date.now();
+        if ( now - churnStart > churnWindow ) {
+            churnStart = now;
+            churnScore = 0;
+            churnLimit = undefined;
+        }
+        for ( const mutation of mutations ) {
+            churnScore += mutation.type === 'childList'
+                ? mutation.addedNodes.length
+                : 1;
+        }
+        if ( churnScore <= churnThreshold ) { return false; }
+        churnLimit ??= Math.max(
+            churnThreshold,
+            document.getElementsByTagName('*').length
+        );
+        return churnScore > churnLimit;
+    };
+
     const onDomChanged = mutations => {
+        if ( isChurning(mutations) ) { return startPolling(); }
         domChanged = true;
         for ( const mutation of mutations ) {
             if ( mutation.type === 'childList' ) {
@@ -1159,23 +1244,26 @@ vAPI.DOMFilterer = class {
         if ( newHashes.size !== 0 ) {
             getSurveyResults(true);
         }
+        if ( heliumTokens ) {
+            heliumTokens(onHeliumTokens);
+            return;
+        }
         addPendingList(qsa(document, '[id],[class]'));
         if ( hasPendingNodes() ) {
             surveyTimer.start();
         }
-        domObserver = new MutationObserver(onDomChanged);
-        domObserver.observe(document, {
-            attributeFilter: [ 'class', 'id' ],
-            attributes: true,
-            childList: true,
-            subtree: true
-        });
+        observe();
     };
 
     const stop = ( ) => {
         stopped = true;
+        heliumTokens?.(null);
         pendingLists.length = 0;
         surveyTimer.clear();
+        if ( pollTimer !== undefined ) {
+            clearInterval(pollTimer);
+            pollTimer = undefined;
+        }
         if ( domObserver ) {
             domObserver.disconnect();
             domObserver = undefined;
