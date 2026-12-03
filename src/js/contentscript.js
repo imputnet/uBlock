@@ -1076,6 +1076,12 @@ vAPI.DOMFilterer = class {
         newHashes.add(hash);
     };
 
+    const rootClassesFromNode = node => {
+        for ( const token of node.classList ) {
+            queryHash(hashFromStr(0x2E /* '.' */, token));
+        }
+    };
+
     const onHeliumTokens = (classes, ids) => {
         if ( stopped ) { return; }
         for ( const name of classes ) {
@@ -1235,11 +1241,11 @@ vAPI.DOMFilterer = class {
         //   html/body elements of erroneously being targeted.
         if ( document.documentElement !== null ) {
             idFromNode(document.documentElement);
-            classesFromNode(document.documentElement);
+            rootClassesFromNode(document.documentElement);
         }
         if ( document.body !== null ) {
             idFromNode(document.body);
-            classesFromNode(document.body);
+            rootClassesFromNode(document.body);
         }
         if ( newHashes.size !== 0 ) {
             getSurveyResults(true);
