@@ -446,6 +446,8 @@ vAPI.SafeAnimationFrame = class {
             safeObserverHandlerTimer.clear();
             safeObserverHandlerTimer = undefined;
         }
+        addedNodeLists.length = 0;
+        removedNodeLists.length = 0;
     };
 
     const start = function() {
