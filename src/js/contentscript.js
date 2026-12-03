@@ -1054,8 +1054,10 @@ vAPI.DOMFilterer = class {
             }
             if ( performance.now() >= deadline ) { break; }
         }
-        if ( pollTimer === undefined ) {
+        if ( pollScan === false ) {
             scannedCount += scanned;
+        } else if ( pollTimer === undefined && pendingLists.length === 0 ) {
+            pollScan = false;
         }
         if ( scannedCount >= maxSurveyNodes ) {
             stop();
@@ -1141,11 +1143,14 @@ vAPI.DOMFilterer = class {
     const churnWindow = 1000;
     const pollInterval = 500;
     const pollDuration = 10000;
+    const maxPollWindows = 6;
     let churnScore = 0;
     let churnStart = 0;
     let churnLimit;
     let pollTimer;
     let pollUntil = 0;
+    let pollScan = false;
+    let pollWindows = 0;
 
     const observe = ( ) => {
         domObserver = new MutationObserver(onDomChanged);
@@ -1159,6 +1164,7 @@ vAPI.DOMFilterer = class {
 
     const poll = ( ) => {
         domChanged = true;
+        pollScan = true;
         pendingLists.length = 0;
         addPendingList(qsa(document, '[id],[class]'));
         if ( Date.now() >= pollUntil ) {
@@ -1201,7 +1207,10 @@ vAPI.DOMFilterer = class {
     };
 
     const onDomChanged = mutations => {
-        if ( isChurning(mutations) ) { return startPolling(); }
+        if ( pollWindows < maxPollWindows && isChurning(mutations) ) {
+            pollWindows += 1;
+            return startPolling();
+        }
         domChanged = true;
         for ( const mutation of mutations ) {
             if ( mutation.type === 'childList' ) {
