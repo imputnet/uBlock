@@ -849,9 +849,22 @@ vAPI.DOMFilterer = class {
         process();
     };
 
+    let documentObserver;
+
+    const onDocumentRewritten = function() {
+        document.addEventListener('error', onResourceFailed, true);
+        document.addEventListener('load', onFrameLoaded, true);
+        addIFrames(document.getElementsByTagName('iframe'));
+        process();
+    };
+
     const stop = function() {
         document.removeEventListener('error', onResourceFailed, true);
         document.removeEventListener('load', onFrameLoaded, true);
+        if ( documentObserver !== undefined ) {
+            documentObserver.disconnect();
+            documentObserver = undefined;
+        }
         if ( processTimer !== undefined ) {
             clearTimeout(processTimer);
         }
@@ -898,6 +911,10 @@ vAPI.DOMFilterer = class {
 
             document.addEventListener('error', onResourceFailed, true);
             document.addEventListener('load', onFrameLoaded, true);
+            if ( window.location.protocol === 'about:' ) {
+                documentObserver = new MutationObserver(onDocumentRewritten);
+                documentObserver.observe(document, { childList: true });
+            }
 
             vAPI.shutdown.add(stop);
         },
