@@ -220,7 +220,7 @@ if (
     vAPI.Net = NetWithDNS(vAPI.Net, async function(hn, details) {
         let pending;
         try {
-            pending = browser.dns.resolve(hn, [ 'canonical_name' ], details.url);
+            pending = browser.dns.resolve(hn, [ 'canonical_name' ], details.url, details.requestId);
         } catch {
             // A synchronous failure means this API does not accept our call.
             this.disableDNS();
