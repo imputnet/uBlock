@@ -19,6 +19,10 @@
     Home: https://github.com/gorhill/uBlock
 */
 
+/* global browser */
+
+import './vapi-network.js';
+import * as frameManager from './vapi-contexts.js';
 import { NetWithDNS } from './vapi-background-dns.js';
 
 /******************************************************************************/
@@ -47,6 +51,9 @@ vAPI.Net = class extends NetWithDNS(
     details => skipDNS(details.proxyInfo)
 ) {
     normalizeDetails(details) {
+        details.tabUrl = details.frameAncestors?.length
+            ? details.frameAncestors.at(-1).url
+            : frameManager.getTopURL(details.tabId);
         // https://github.com/uBlockOrigin/uBlock-issues/issues/3379
         if ( skipDNS(details.proxyInfo) && details.ip === '0.0.0.0' ) {
             details.ip = null;
@@ -88,3 +95,8 @@ vAPI.Net = class extends NetWithDNS(
     }
 };
 
+vAPI.net = new vAPI.Net();
+vAPI.net.start();
+vAPI.net.suspend();
+
+/******************************************************************************/
