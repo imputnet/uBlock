@@ -19,7 +19,7 @@ jobs:
       HAS_CRX_KEY: ${{ secrets.CRX_SIGNING_KEY != '' }}
     steps:
       - name: Clone repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Clone uAssets

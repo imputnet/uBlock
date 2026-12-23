@@ -30,7 +30,7 @@ import {
 const isPromise = o => o instanceof Promise;
 const isResolvedObject = o => o instanceof Object &&
     o instanceof Promise === false;
-const reIPv4 = /^\d+\.\d+\.\d+\.\d+$/
+const reIPv4 = /^\d+\.\d+\.\d+\.\d+$/;
 
 // resolveRecord is called with the Net instance as this. It returns a DNS
 // record, or null when this request must skip DNS.
@@ -117,16 +117,16 @@ export const NetWithDNS = (Base, resolveRecord, skipDNS = ( ) => false) => class
         );
     }
 
-    onBeforeSuspendableRequest(details) {
+    onBeforeRequest(details) {
         if ( this.canUncloakCnames === false ) {
-            return super.onBeforeSuspendableRequest(details);
+            return super.onBeforeRequest(details);
         }
         const hn = hostnameFromNetworkURL(details.url);
         const dnsEntry = this.dnsFromCache(hn);
         if ( isResolvedObject(dnsEntry) && dnsEntry.ip ) {
             details.ip = dnsEntry.ip;
         }
-        const r = super.onBeforeSuspendableRequest(details);
+        const r = super.onBeforeRequest(details);
         if ( r !== undefined ) {
             if (
                 r.cancel === true ||
@@ -161,12 +161,12 @@ export const NetWithDNS = (Base, resolveRecord, skipDNS = ( ) => false) => class
             }
         }
         if ( dnsEntry.ip && details.ip !== dnsEntry.ip ) {
-            details.ip = dnsEntry.ip
+            details.ip = dnsEntry.ip;
             proceed = true;
         }
         if ( proceed === false ) { return; }
         // Must call method on base class
-        return super.onBeforeSuspendableRequest(details);
+        return super.onBeforeRequest(details);
     }
 
     dnsToCache(hn, record, details) {
@@ -288,30 +288,25 @@ export const NetWithDNS = (Base, resolveRecord, skipDNS = ( ) => false) => class
         return addresses.join('\n');
     }
 
-    suspendOneRequest(details) {
-        const pending = {
-            details: Object.assign({}, details),
-            resolve: undefined,
-            promise: undefined
-        };
-        pending.promise = new Promise(resolve => {
-            pending.resolve = resolve;
-        });
-        this.pendingRequests.push(pending);
-        return pending.promise;
+    suspendOneRequest(defer, details) {
+        if ( defer === false ) { return { details }; }
+        const { promise, resolve } = Promise.withResolvers();
+        return { details, resolve, outcome: promise };
     }
 
-    unsuspendAllRequests(discard = false) {
-        const pendingRequests = this.pendingRequests;
-        this.pendingRequests = [];
-        for ( const entry of pendingRequests ) {
-            entry.resolve(
-                discard !== true
-                    ? this.onBeforeSuspendableRequest(entry.details)
-                    : undefined
-            );
+    unsuspendManyRequests(tabId, entries, discard = false) {
+        for ( const entry of entries ) {
+            const { resolve } = entry;
+            if ( resolve === undefined ) { continue; }
+            let r;
+            if ( discard ) {
+                entry.outcome = undefined;
+            } else {
+                try { r = this.onBeforeRequest(entry.details); } catch { }
+            }
+            resolve(r);
+            entry.resolve = undefined;
         }
-        super.unsuspendAllRequests(discard);
     }
 
     static canSuspend() {
